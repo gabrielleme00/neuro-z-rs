@@ -1,20 +1,21 @@
 mod neuralnet;
 mod utils;
 
-use ndarray::{Array1, Array2, ArrayView2, Axis};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2, Axis};
 use neuralnet::*;
 use utils::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let model_path = "models/mnist.json";
 
-    let ((train_features, train_labels), (_test_features, test_labels)) = load_datasets()?;
-    let (train_labels, _test_labels) = one_hot_encode(train_labels, test_labels);
+    let ((train_features, train_labels), (test_features, test_labels)) = load_datasets()?;
+    let train_labels = one_hot_encode(train_labels);
+    let test_labels = one_hot_encode(test_labels);
 
     let mut nn = load_or_generate_model(model_path, &[28 * 28, 16, 16, 10]);
 
-    nn.train(&train_features, &train_labels, 3);
-    evaluate_model(&nn, train_features.view(), train_labels.view());
+    nn.train(&train_features, &train_labels, 1);
+    evaluate_model(&nn, test_features.view(), test_labels.view());
 
     save_model(&nn, model_path);
 
@@ -36,24 +37,21 @@ fn load_datasets(
     Ok(((train_features, train_labels), (test_features, test_labels)))
 }
 
-fn one_hot_encode(train_labels: Array1<u8>, test_labels: Array1<u8>) -> (Array2<f64>, Array2<f64>) {
+fn one_hot_encode(labels: Array1<u8>) -> Array2<f64> {
     let num_classes = 10;
 
-    let mut train_one_hot = Array2::<f64>::zeros((train_labels.len(), num_classes));
-    for (i, &label) in train_labels.iter().enumerate() {
-        train_one_hot[(i, label as usize)] = 1.0;
+    let mut labels_one_hot = Array2::<f64>::zeros((labels.len(), num_classes));
+    for (i, &label) in labels.iter().enumerate() {
+        labels_one_hot[(i, label as usize)] = 1.0;
     }
 
-    let mut test_one_hot = Array2::<f64>::zeros((test_labels.len(), num_classes));
-    for (i, &label) in test_labels.iter().enumerate() {
-        test_one_hot[(i, label as usize)] = 1.0;
-    }
-
-    (train_one_hot, test_one_hot)
+    labels_one_hot
 }
 
 /// Load or generate a new neural network model.
 fn load_or_generate_model(path: &str, sizes: &[usize]) -> NeuralNetwork {
+    use crate::neuralnet::activation::Activation;
+
     match NeuralNetwork::load(path) {
         Ok(result) => {
             println!("Found '{}', using it...", path);
@@ -61,7 +59,10 @@ fn load_or_generate_model(path: &str, sizes: &[usize]) -> NeuralNetwork {
         }
         Err(_) => {
             println!("Could not find '{}', Generating new model...", path);
-            NeuralNetwork::new(sizes)
+            NeuralNetworkBuilder::new(sizes)
+                .with_output_layer_activation(Activation::Softmax)
+                .with_hidden_layer_activation(Activation::Relu)
+                .build()
         }
     }
 }
@@ -78,35 +79,37 @@ fn load_or_generate_model(path: &str, sizes: &[usize]) -> NeuralNetwork {
 //     (inputs, targets)
 // }
 
+fn get_index_of_max(arr: ArrayView1<f64>) -> usize {
+    arr
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
+        .map(|(index, _)| index)
+        .unwrap()
+}
+
 /// Evaluate the neural network model on the dataset.
-fn evaluate_model(nn: &NeuralNetwork, test_features: ArrayView2<f64>, test_labels: ArrayView2<f64>) {
+fn evaluate_model(
+    nn: &NeuralNetwork,
+    features: ArrayView2<f64>,
+    labels: ArrayView2<f64>,
+) {
     println!("--- # RESULTS # ---");
 
-    let correct = test_features
+    let correct = features
         .axis_iter(Axis(0))
-        .zip(test_labels.axis_iter(Axis(0)))
+        .zip(labels.axis_iter(Axis(0)))
         .filter(|(input, target)| {
-            let input_vec = input.to_owned();
-            let output = nn.forward(input_vec);
-            let predicted = output
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                .unwrap()
-                .0;
-            let actual = target
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                .unwrap()
-                .0;
+            let output = nn.forward(input.to_owned());
+            let predicted = get_index_of_max(output.view());
+            let actual = get_index_of_max(target.view());
             predicted == actual
         })
         .count();
 
     println!(
         "Test Accuracy: {:.2}%",
-        (correct as f64 / test_features.len_of(Axis(0)) as f64) * 100.0
+        (correct as f64 / features.len_of(Axis(0)) as f64) * 100.0
     );
 }
 

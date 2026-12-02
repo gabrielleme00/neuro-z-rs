@@ -19,7 +19,6 @@ pub struct Layer {
     )]
     pub biases: Array1<f64>,
     pub activation: Activation,
-    pub activation_derivative: Activation,
 }
 
 impl Layer {
@@ -27,7 +26,6 @@ impl Layer {
         input_size: usize,
         output_size: usize,
         activation: Activation,
-        activation_derivative: Activation,
     ) -> Self {
         let mut rng = rand::thread_rng();
 
@@ -40,7 +38,6 @@ impl Layer {
             weights,
             biases,
             activation,
-            activation_derivative,
         }
     }
 

@@ -1,4 +1,4 @@
-mod activation;
+pub(crate) mod activation;
 mod layer;
 mod loss;
 
@@ -15,28 +15,13 @@ pub struct NeuralNetwork {
     layers: Vec<Layer>,
 }
 
+pub struct NeuralNetworkBuilder {
+    sizes: Vec<usize>,
+    output_layer_activation: Activation,
+    hidden_layer_activation: Activation,
+}
+
 impl NeuralNetwork {
-    /// Takes the number of neurons in each layer and creates a NeuralNetwork.
-    pub fn new(sizes: &[usize]) -> Self {
-        use Activation::*;
-
-        let layers = sizes
-            .windows(2)
-            .enumerate()
-            .map(|(i, pair)| {
-                let (input_size, output_size) = (pair[0], pair[1]);
-                let is_output = i == sizes.len() - 2;
-                if is_output {
-                    Layer::new(input_size, output_size, Softmax, SigmoidDerivative)
-                } else {
-                    Layer::new(input_size, output_size, Relu, ReluDerivative)
-                }
-            })
-            .collect();
-
-        Self { layers }
-    }
-
     pub fn forward(&self, mut input: Array1<f64>) -> Array1<f64> {
         for layer in &self.layers {
             input = layer.forward(&input.view());
@@ -97,7 +82,7 @@ impl NeuralNetwork {
                     let output = &activations[i + 1];
 
                     // Gradient calculation
-                    let delta = &error * &layer.activation_derivative.compute(output);
+                    let delta = &error * &layer.activation.compute_derivative(output);
                     let delta_col = delta.clone().insert_axis(Axis(1));
                     let input_row = input.clone().insert_axis(Axis(0));
                     let gradient = delta_col.dot(&input_row);
@@ -151,5 +136,53 @@ impl NeuralNetwork {
     pub fn load(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let json = std::fs::read_to_string(path)?;
         Ok(serde_json::from_str::<Self>(&json)?)
+    }
+}
+
+impl NeuralNetworkBuilder {
+    /// Takes the number of neurons in each layer to create a NeuralNetwork.
+    pub fn new(sizes: &[usize]) -> Self {
+        Self {
+            sizes: sizes.to_vec(),
+            output_layer_activation: Activation::Sigmoid,
+            hidden_layer_activation: Activation::Relu,
+        }
+    }
+
+    pub fn with_hidden_layer_activation(
+        mut self,
+        activation: Activation,
+    ) -> Self {
+        self.hidden_layer_activation = activation;
+        self
+    }
+
+    pub fn with_output_layer_activation(
+        mut self,
+        activation: Activation,
+    ) -> Self {
+        self.output_layer_activation = activation;
+        self
+    }
+
+    pub fn build(self) -> NeuralNetwork {
+        use Activation::*;
+
+        let layers = self
+            .sizes
+            .windows(2)
+            .enumerate()
+            .map(|(i, pair)| {
+                let (input_size, output_size) = (pair[0], pair[1]);
+                let is_output = i == self.sizes.len() - 2;
+                if is_output {
+                    Layer::new(input_size, output_size, Sigmoid)
+                } else {
+                    Layer::new(input_size, output_size, Relu)
+                }
+            })
+            .collect();
+
+        NeuralNetwork { layers }
     }
 }
